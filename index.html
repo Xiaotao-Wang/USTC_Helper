@@ -554,7 +554,7 @@ input,select,textarea{font-family:inherit;color:inherit}
       var cats={all:1,core:1,major:1,lab:1,sci:1,lang:1,sport:1};
       var cat=(u&&cats[u.cat])?u.cat:'all';
       var uday=Math.max(1,Math.min(7,(u&&parseInt(u.day,10))||1));
-      var sig={f:18,d:day,w:week,v:view,c:cat,q:'',day:uday,t:tab,ver:+(localStorage.getItem('tao-table-ver')||0)};
+      var sig={f:19,d:day,w:week,v:view,c:cat,q:'',day:uday,t:tab,ver:+(localStorage.getItem('tao-table-ver')||0)};
       if(JSON.stringify(sig)===JSON.stringify(snap.sig)){
         document.documentElement.dataset.theme=snap.theme==='night'?'night':'paper';
         var mc=document.querySelector('meta[name=theme-color]');
@@ -668,6 +668,7 @@ input,select,textarea{font-family:inherit;color:inherit}
       <div class="s-actions">
         <button class="btn btn-ghost btn-sm" id="sExport"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>导出备份</button>
         <button class="btn btn-ghost btn-sm" id="sImport"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3M7 8l5-5 5 5M4 21h16"/></svg>导入备份</button>
+        <button class="btn btn-ghost btn-sm" id="sIcs"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M8 3v4M16 3v4M3 10h18"/></svg>导出系统日历</button>
         <button class="btn btn-danger btn-sm" id="sReset">恢复示例数据</button>
       </div>
       <input type="file" id="sFile" accept=".json,application/json" hidden>
@@ -1399,7 +1400,7 @@ function initBus(){
 }
 initBus();
 
-function bootSig(){return {f:18,d:isoDate(new Date()),w:viewWeek,v:ui.view,c:ui.cat,q:ui.q,day:ui.day,t:ui.tab,ver:ver()}}
+function bootSig(){return {f:19,d:isoDate(new Date()),w:viewWeek,v:ui.view,c:ui.cat,q:ui.q,day:ui.day,t:ui.tab,ver:ver()}}
 function saveSnapshot(){
   try{localStorage.setItem(SNAPKEY,JSON.stringify({sig:bootSig(),theme:settings().theme,app:$('.app').innerHTML}))}catch(e){}
 }
@@ -2525,6 +2526,7 @@ $('#impConfirm').addEventListener('click',function(){
   toast((auto?'教务回传：':'')+'已导入 '+added+' 节课'+(mode==='merge'?'（合并追加）':''),'撤销',function(){
     state=prev;persist();viewWeek=clamp(currentWeek(),1,settings().totalWeeks);renderAll();toast('已撤销导入');
   });
+  if(ghCfg().slot&&ghCfg().token)ghPush(true);
   resetImpWizard();
 });
 /* ---------- 剪贴板桥：Safari 与主屏幕 app 数据不互通，用系统剪贴板搬一次 ---------- */
@@ -2594,10 +2596,10 @@ function ghState(){
   var c=ghCfg(),last=localStorage.getItem('tao-sync-last')||'还没同步过';
   el.textContent=(c.slot&&c.token)?('同步名 '+c.slot+' · '+last+' · 只有点按钮才联网'):'未配置：填同步名和令牌（步骤见下），不填则完全离线。';
 }
-function ghPush(){
-  if(!ghSlotOk())return;
-  if(!ghCfg().token){toast('先填 GitHub 令牌（设置步骤见下方）');return}
+function ghPush(silent){
+  if(!/^[\w-]{1,20}$/.test(ghCfg().slot)||!ghCfg().token){if(!silent)toast(!ghCfg().token?'先填 GitHub 令牌（设置步骤见下方）':'同步名只用字母/数字/下划线/横线，最长 20 位');return}
   var b=$('#ghPush');b.disabled=true;b.textContent='上传中…';
+  function say(m){if(!silent)toast(m)}
   function done(){b.disabled=false;b.textContent='上传本课表'}
   ghApi('GET','sync/'+ghCfg().slot+'.json').then(function(res){
     if(!res.ok&&res.status!==404)throw res;
@@ -2605,8 +2607,8 @@ function ghPush(){
   }).then(function(res){
     if(!res.ok)throw res;
     localStorage.setItem('tao-sync-last','上传于 '+new Date().toLocaleString('zh-CN',{hour12:false}));
-    ghState();toast('已上传到云端：同步名 '+ghCfg().slot);done();
-  }).catch(function(e){toast(e&&e.status?ghErr(e):ghNetErr());done()});
+    ghState();say('已上传到云端：同步名 '+ghCfg().slot);done();
+  }).catch(function(e){say(e&&e.status?ghErr(e):ghNetErr());done()});
 }
 function ghPull(){
   if(!ghSlotOk())return;
@@ -2639,6 +2641,51 @@ $('#ghSlot').addEventListener('change',function(){
 $('#ghToken').addEventListener('change',function(){localStorage.setItem('tao-gh-token',this.value.trim());ghState()});
 $('#ghPush').addEventListener('click',ghPush);
 $('#ghPull').addEventListener('click',ghPull);
+/* ---------- 系统日历：课程+日程按校历展开成 .ics，离线生成，导入后系统级提醒 ---------- */
+function icsEsc(s){return String(s==null?'':s).replace(/\\/g,'\\\\').replace(/;/g,'\\;').replace(/,/g,'\\,').replace(/\r?\n/g,'\\n')}
+function icsFold(line){var res='',cur='',len=0,i,ch,bl;for(i=0;i<line.length;i++){ch=line[i];bl=new TextEncoder().encode(ch).length;if(len+bl>74){res+=cur+'\r\n ';cur='';len=1}cur+=ch;len+=bl}return res+cur}
+function buildIcs(){
+  var st=settings(),start=parseISO(st.startDate),tw=st.totalWeeks,now=new Date();
+  var stamp=now.getUTCFullYear()+pad(now.getUTCMonth()+1)+pad(now.getUTCDate())+'T'+pad(now.getUTCHours())+pad(now.getUTCMinutes())+pad(now.getUTCSeconds())+'Z';
+  var L=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//tao-table//XiaoTao Timetable//CN','CALSCALE:GREGORIAN','METHOD:PUBLISH','X-WR-CALNAME:'+icsEsc('小桃课表 '+st.semesterName),'X-WR-TIMEZONE:Asia/Shanghai','BEGIN:VTIMEZONE','TZID:Asia/Shanghai','BEGIN:STANDARD','DTSTART:19700101T000000','TZOFFSETFROM:+0800','TZOFFSETTO:+0800','TZNAME:CST','END:STANDARD','END:VTIMEZONE'];
+  var n=0;
+  function ve(uid,summary,desc,loc,d,t0,t1){
+    var ds=isoDate(d).replace(/-/g,'');
+    L.push('BEGIN:VEVENT','UID:'+uid+'@tao-table','DTSTAMP:'+stamp,'DTSTART;TZID=Asia/Shanghai:'+ds+'T'+t0.replace(':','')+'00','DTEND;TZID=Asia/Shanghai:'+ds+'T'+t1.replace(':','')+'00','SUMMARY:'+icsEsc(summary));
+    if(loc)L.push('LOCATION:'+icsEsc(loc));
+    if(desc)L.push('DESCRIPTION:'+icsEsc(desc));
+    L.push('BEGIN:VALARM','ACTION:DISPLAY','DESCRIPTION:'+icsEsc(summary),'TRIGGER:-PT15M','END:VALARM','END:VEVENT');
+    n++;
+  }
+  for(var i=0;i<tw*7;i++){
+    var d=addDays(start,i),info=schedFor(d);
+    if(info.week<1||info.week>tw)continue;
+    if(!st.showWeekend&&dowOf(d)>=6)continue;
+    if(!info.hol)state.courses.forEach(function(c){
+      if(c.day!==info.dow||!activeInWeek(c,info.week)||c.start>st.slotsPerDay)return;
+      var a=SLOTS[c.start-1],b=SLOTS[Math.min(c.start+c.len-1,SLOTS.length)-1];
+      ve('c'+c.id+'-'+isoDate(d),c.name,(c.teacher?c.teacher+' · ':'')+'第'+c.w1+'-'+c.w2+'周'+(c.note?' · '+c.note:''),c.room,d,a[0],b[1]);
+    });
+    (state.events||[]).forEach(function(e){
+      if(e.once){if(e.date!==isoDate(d))return}
+      else if(info.hol||e.day!==info.dow||!activeInWeek(e,info.week))return;
+      ve('e'+e.id+'-'+isoDate(d),e.name,e.note||'','',d,e.start,e.end);
+    });
+  }
+  L.push('END:VCALENDAR');
+  return{text:L.map(icsFold).join('\r\n')+'\r\n',n:n};
+}
+function exportIcs(){
+  var r=buildIcs();
+  if(!r.n){toast('没有可导出的课程或日程');return}
+  function dl(){var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([r.text],{type:'text/calendar'}));a.download='xiaotao-calendar.ics';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(a.href)},4000)}
+  var file=typeof File!=='undefined'?new File([r.text],'xiaotao-calendar.ics',{type:'text/calendar'}):null;
+  if(file&&navigator.canShare&&navigator.canShare({files:[file]})){
+    navigator.share({files:[file]}).then(function(){toast('已打开分享：选日历或存储到文件后全部添加')},function(){dl();toast('已生成 '+r.n+' 条日程：到文件里打开并全部添加到日历')});
+  }else{dl();toast('已生成 '+r.n+' 条日程：打开文件全部添加到日历；课表改动后重导一次')}
+}
+$('#sIcs').addEventListener('click',exportIcs);
+window.__taoIcs=buildIcs;
 window.__taoCloud={push:ghPush,pull:ghPull,cfg:ghCfg,state:ghState};
 window.__taoParse=parseTimetable;
 window.__taoImp={get:function(){return impCourses},parse:doParse,open:openImport};

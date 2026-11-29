@@ -1,4 +1,4 @@
-var VERSION = 'tao-table-v25';
+var VERSION = 'tao-table-v26';
 var ASSETS = [
   './',
   './index.html',
